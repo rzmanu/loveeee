@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Lo eres todo para mi ❤️</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      background-color: #000000;
+      overflow: hidden;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      font-family: Arial, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .replay-btn {
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.05);
+      color: rgba(255, 255, 255, 0.45);
+      font-size: 16px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      cursor: pointer;
+      transition: all 0.25s ease;
+      z-index: 10;
+    }
+
+    .replay-btn:active {
+      transform: scale(0.9);
+      color: #ffffff;
+      border-color: rgba(255, 255, 255, 0.45);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <button class="replay-btn" id="replayBtn" title="Cambiar animación de llenado">↻</button>
+
+  <script>
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const replayBtn = document.getElementById("replayBtn");
+
+    const phrases = [
+      "Ich liebe dich", "Ti amo", "Σ'αγαπώ", "Te amo", "愛してる",
+      "Aku cinta kamu", "Anh yêu em", "Ik hou van jou", "사랑해",
+      "Je t'aime", "Seni seviyorum", "Jag älskar dig",
+      "मैं तुमसे प्यार करता हूँ", "Я тебя люблю", "Eu te amo",
+      "我爱你", "I love you", "Kocham cię", "Te iubesc", "أحبك"
+    ];
+
+    const palettes = [
+      { main: "#ff2414", alt: "#ff4733", glow: "#ff1a00" }, // Rojo intenso
+      { main: "#ff2a6d", alt: "#ff6b9d", glow: "#ff0055" }, // Rosa carmesí
+      { main: "#b5179e", alt: "#d08cff", glow: "#9d4edd" }, // Morado neón
+      { main: "#00bbf9", alt: "#00f5d4", glow: "#0096c7" }  // Azul neón
+    ];
+
+    let fillMode = 0;
+    const totalFillModes = 4;
+
+    let currentPalette = 0;
+    let width, height, dpr;
+    let items = [];
+    let animStartTime = 0;
+    let time = 0;
+    let sparks = [];
+    let lastTapTime = 0;
+
+    function resize() {
+      dpr = window.devicePixelRatio || 1;
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      buildSculptedHeart();
+      assignFillOrder();
+      animStartTime = performance.now();
+    }
+
+    // Genera el polígono del corazón con proporciones bien redondeadas arriba y estilizadas abajo
+    function getHeartPolygon(scaleX, scaleY) {
+      const pts = [];
+      const steps = 2000;
+      for (let i = 0; i < steps; i++) {
+        const t = (Math.PI * 2 * i) / steps;
+        const x = 16 * Math.pow(Math.sin(t), 3) * scaleX;
+        const y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) * scaleY;
+        pts.push({ x, y });
+      }
+      return pts;
+    }
+
+    function getRowSegments(polygon, targetY) {
+      const xs = [];
+      const n = polygon.length;
+      for (let i = 0; i < n; i++) {
+        const p1 = polygon[i];
+        const p2 = polygon[(i + 1) % n];
+        if ((p1.y <= targetY && p2.y > targetY) || (p2.y <= targetY && p1.y > targetY)) {
+          const ratio = (targetY - p1.y) / (p2.y - p1.y);
+          xs.push(p1.x + ratio * (p2.x - p1.x));
+        }
+      }
+      xs.sort((a, b) => a - b);
+      const segments = [];
+      for (let i = 0; i + 1 < xs.length; i += 2) {
+        segments.push({ start: xs[i], end: xs[i + 1] });
+      }
+      return segments;
+    }
+
+    // Construye los renglones desde la cima real de los dos arcos hasta la punta sin saltos
+    function buildSculptedHeart() {
+      items = [];
+      const maxW = Math.min(width * 0.88, 490);
+      const scaleX = maxW / 32;
+      const scaleY = scaleX * 1.14; // Más esbelto para que resalten los arcos y la punta
+
+      const polygon = getHeartPolygon(scaleX, scaleY);
+
+      // Calcular límites reales Y del polígono para no cortar los arcos superiores
+      let minY = Infinity;
+      let maxY = -Infinity;
+      polygon.forEach((p) => {
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      });
+      const midY = (minY + maxY) / 2;
+
+      const totalRows = 25;
+      const usableTop = minY + (maxY - minY) * 0.035;
+      const usableBottom = maxY - (maxY - minY) * 0.025;
+      const rowStep = (usableBottom - usableTop) / (totalRows - 1);
+      const baseFontSize = Math.max(8, rowStep * 0.56);
+
+      let phraseIdx = 0;
+
+      for (let r = 0; r < totalRows; r++) {
+        const rawY = usableTop + r * rowStep;
+        const screenY = rawY - midY; // Centrado perfecto en Y = 0
+        const segments = getRowSegments(polygon, rawY);
+
+        segments.forEach((seg) => {
+          const segWidth = seg.end - seg.start;
+          const centerSegX = (seg.start + seg.end) / 2;
+
+          // Últimos 2 renglones: cierre en punta continuo con 1 palabra centrada
+          if (r >= totalRows - 2) {
+            const text = r === totalRows - 2 ? "Te amo" : "사랑해";
+            const fontSize = Math.max(8, Math.round(baseFontSize * (r === totalRows - 1 ? 0.85 : 0.95)));
+            items.push({
+              x: centerSegX,
+              y: screenY,
+              row: r,
+              text,
+              fontSize,
+              isAlt: r % 2 === 0,
+              order: 0
+            });
+            return;
+          }
+
+          if (segWidth < baseFontSize * 1.2) return;
+
+          let rowWords = [];
+          let usedWidth = 0;
+          const gap = Math.max(5, baseFontSize * 0.48);
+
+          let safety = 0;
+          while (safety < 25) {
+            safety++;
+            const text = phrases[phraseIdx % phrases.length];
+            const sizeScale = [0.86, 0.95, 1.03, 1.09][(phraseIdx + r) % 4];
+            const fontSize = Math.max(7.5, Math.round(baseFontSize * sizeScale));
+
+            ctx.font = `bold ${fontSize}px Arial, -apple-system, sans-serif`;
+            const wordW = ctx.measureText(text).width;
+            const needed = rowWords.length === 0 ? wordW : wordW + gap;
+
+            if (usedWidth + needed <= segWidth) {
+              rowWords.push({ text, fontSize, width: wordW, isAlt: phraseIdx % 2 === 0 });
+              usedWidth += needed;
+              phraseIdx++;
+            } else {
+              break;
+            }
+          }
+
+          // Si el segmento superior es angosto y no cupo la frase larga, poner una corta centrada
+          if (rowWords.length === 0) {
+            const shortText = "Te amo";
+            const fontSize = Math.max(7.5, Math.round(baseFontSize * 0.88));
+            items.push({
+              x: centerSegX,
+              y: screenY,
+              row: r,
+              text: shortText,
+              fontSize,
+              isAlt: r % 2 === 0,
+              order: 0
+            });
+            return;
+          }
+
+          const extraSpace = segWidth - usedWidth;
+          const dynamicGap = rowWords.length > 1
+            ? gap + extraSpace / (rowWords.length - 1)
+            : 0;
+
+          let cursorX = rowWords.length === 1
+            ? centerSegX - rowWords[0].width / 2
+            : seg.start;
+
+          rowWords.forEach((w) => {
+            items.push({
+              x: cursorX + w.width / 2,
+              y: screenY,
+              row: r,
+              text: w.text,
+              fontSize: w.fontSize,
+              isAlt: w.isAlt,
+              order: 0
+            });
+            cursorX += w.width + dynamicGap;
+          });
+        });
+      }
+    }
+
+    function assignFillOrder() {
+      if (items.length === 0) return;
+
+      let maxR = 1;
+      items.forEach((it) => {
+        const d = Math.hypot(it.x, it.y);
+        if (d > maxR) maxR = d;
+      });
+
+      const scored = items.map((it, idx) => {
+        let score = 0;
+        const dist = Math.hypot(it.x, it.y) / maxR;
+        const angle = (Math.atan2(it.y, it.x) + Math.PI) / (Math.PI * 2);
+
+        if (fillMode === 0) {
+          // Espiral envolvente desde el contorno hacia el centro
+          score = (1 - dist) * 3.2 + angle * 0.85;
+        } else if (fillMode === 1) {
+          // Onda diagonal luminosa
+          score = it.x * 0.7 + it.y * 1.0;
+        } else if (fillMode === 2) {
+          // Expansión desde el centro
+          score = dist + Math.sin(angle * Math.PI * 4) * 0.06;
+        } else {
+          // Lluvia renglón por renglón
+          score = it.row * 12 + Math.abs(it.x) * 0.15;
+        }
+        return { idx, score };
+      });
+
+      scored.sort((a, b) => a.score - b.score);
+      scored.forEach((entry, rank) => {
+        items[entry.idx].order = rank / Math.max(1, scored.length - 1);
+      });
+    }
+
+    function addSparks(x, y) {
+      const pal = palettes[currentPalette];
+      for (let i = 0; i < 16; i++) {
+        const angle = (Math.PI * 2 * i) / 16 + Math.random() * 0.3;
+        const speed = Math.random() * 3.5 + 1.2;
+        sparks.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          alpha: 1,
+          size: Math.random() * 2.5 + 1.5,
+          color: i % 2 === 0 ? pal.main : pal.alt
+        });
+      }
+    }
+
+    function easeOutBack(x) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+    }
+
+    function animate(now) {
+      time += 0.016;
+      const pal = palettes[currentPalette];
+
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, width, height);
+
+      const elapsed = (now - animStartTime) / 1000;
+      const fillDuration = 12.5;
+      const wordFadeDuration = 0.65;
+
+      const isComplete = elapsed >= fillDuration + wordFadeDuration;
+      const beat = isComplete ? 1 + Math.sin(time * 3.0) * 0.018 : 1;
+
+      const centerX = width / 2;
+      const centerY = height / 2 - 24;
+
+      ctx.save();
+      ctx.translate(centerX, centerY);
+      ctx.scale(beat, beat);
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const triggerTime = item.order * fillDuration;
+        if (elapsed < triggerTime) continue;
+
+        const progress = Math.min(1, (elapsed - triggerTime) / wordFadeDuration);
+        const eased = easeOutBack(progress);
+
+        let offsetX = 0;
+        let offsetY = 0;
+        const inv = 1 - Math.min(1, progress * 1.2);
+
+        if (fillMode === 0) {
+          offsetX = item.x * 0.14 * inv;
+          offsetY = item.y * 0.14 * inv;
+        } else if (fillMode === 3) {
+          offsetY = -28 * inv;
+        }
+
+        ctx.save();
+        ctx.translate(item.x + offsetX, item.y + offsetY);
+        ctx.scale(eased, eased);
+        ctx.globalAlpha = Math.min(1, progress * 1.3);
+
+        ctx.font = `bold ${item.fontSize}px Arial, -apple-system, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = item.isAlt ? pal.alt : pal.main;
+
+        const landingGlow = progress < 1 ? 14 * (1 - progress) : 0;
+        ctx.shadowBlur = 6 + landingGlow;
+        ctx.shadowColor = progress < 0.7 ? "#ffffff" : pal.glow;
+
+        ctx.fillText(item.text, 0, 0);
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // Frase "Lo eres todo para mi" debajo del corazón al completarse
+      if (elapsed > fillDuration * 0.9) {
+        const msgProgress = Math.min(1, (elapsed - fillDuration * 0.9) / 1.4);
+        const msgY = centerY + Math.min(width, height) * 0.44;
+        const msgSize = Math.max(18, Math.min(width * 0.055, 26));
+
+        ctx.save();
+        ctx.globalAlpha = msgProgress;
+        ctx.font = `600 ${msgSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#ffffff";
+        ctx.shadowBlur = 14;
+        ctx.shadowColor = pal.glow;
+        ctx.fillText("Lo eres todo para mi", centerX, msgY);
+        ctx.restore();
+      }
+
+      // Destellos al tocar la pantalla
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const s = sparks[i];
+        s.x += s.vx;
+        s.y += s.vy;
+        s.vx *= 0.95;
+        s.vy *= 0.95;
+        s.alpha -= 0.025;
+
+        if (s.alpha <= 0) {
+          sparks.splice(i, 1);
+          continue;
+        }
+
+        ctx.save();
+        ctx.globalAlpha = s.alpha;
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      requestAnimationFrame(animate);
+    }
+
+    function replayWithNextAnimation() {
+      fillMode = (fillMode + 1) % totalFillModes;
+      assignFillOrder();
+      animStartTime = performance.now();
+    }
+
+    replayBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      replayWithNextAnimation();
+    });
+
+    window.addEventListener("resize", resize);
+    window.addEventListener("pointerdown", (e) => {
+      const now = performance.now();
+      currentPalette = (currentPalette + 1) % palettes.length;
+      addSparks(e.clientX, e.clientY);
+
+      if (now - lastTapTime < 320) {
+        replayWithNextAnimation();
+      }
+      lastTapTime = now;
+    });
+
+    resize();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
